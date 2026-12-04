@@ -21,6 +21,9 @@ import java.util.stream.Collectors;
  */
 public class ClaudeSummarizer implements Summarizer {
 
+    /** Present in every summary that fell back to the offline text; the cache uses it to skip those. */
+    public static final String FALLBACK_MARKER = "showing the offline summary";
+
     private static final int MAX_SOURCE_CHARS = 12_000;
 
     private final String apiKey;
@@ -76,7 +79,7 @@ public class ClaudeSummarizer implements Summarizer {
     }
 
     private String withNote(ClassInfo cls, List<String> usedBy, String source, String note) {
-        return fallback.summarize(cls, usedBy, source) + "\n\n_" + note + "; showing the offline summary._";
+        return fallback.summarize(cls, usedBy, source) + "\n\n_" + note + "; " + FALLBACK_MARKER + "._";
     }
 
     private static String prompt(ClassInfo c, List<String> usedBy, String source) {

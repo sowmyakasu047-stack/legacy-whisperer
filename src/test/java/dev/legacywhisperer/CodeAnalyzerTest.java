@@ -64,7 +64,9 @@ class CodeAnalyzerTest {
 
     @Test
     void flagsSwallowedExceptionsAndDebugPrinting() {
-        assertThat(count("OrderServlet", "SWALLOWED_EXCEPTION")).isEqualTo(2);
+        // doGet has an empty catch (flagged). doPost's catch prints the stack trace but also sets HTTP 500,
+        // so the failure is handled and it is correctly NOT flagged.
+        assertThat(count("OrderServlet", "SWALLOWED_EXCEPTION")).isEqualTo(1);
         assertThat(count("ReportJob", "SWALLOWED_EXCEPTION")).isEqualTo(1);
         assertThat(count("OrderServlet", "PRINT_DEBUG")).isEqualTo(1);
     }

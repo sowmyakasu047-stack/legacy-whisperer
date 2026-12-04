@@ -12,13 +12,14 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 /** Ties the analyzer, the summarizers and the report together. Works with or without Spring. */
 @Service
 public class AnalysisService {
+
+    /** Stays well under typical API rate limits; raise it if your key allows more. */
+    private static final int MAX_PARALLEL_AI_CALLS = 4;
 
     private final CodeAnalyzer analyzer = new CodeAnalyzer();
     private final Summarizer offline = new OfflineSummarizer();
@@ -43,11 +44,10 @@ public class AnalysisService {
     public String report(Path root, boolean useAi) {
         ProjectMap map = map(root);
         Summarizer summarizer = useAi ? configured : offline;
-        Map<String, String> summaries = new LinkedHashMap<>();
-        for (ClassInfo c : map.classes()) {
-            List<String> usedBy = map.usedBy().getOrDefault(c.name(), List.of());
-            summaries.put(c.name(), summarizer.summarize(c, usedBy, readSource(root, c)));
-        }
+        // The offline summarizer is instant; only the AI one benefits from running several calls at once.
+        int parallel = useAi ? MAX_PARALLEL_AI_CALLS : 1;
+        Map<String, String> summaries = ParallelSummaries.run(
+                map.classes(), map.usedBy(), c -> readSource(root, c), summarizer, parallel);
         return MarkdownReport.render(map, summaries, summarizer.name());
     }
 

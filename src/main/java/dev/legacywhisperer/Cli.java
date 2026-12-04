@@ -43,7 +43,8 @@ public final class Cli {
             System.err.println("AI mode: the source code of " + dir + " will be sent to the Anthropic API.");
         }
 
-        AnalysisService service = new AnalysisService(Summarizers.create(key, model));
+        AnalysisService service = new AnalysisService(
+                Summarizers.cached(Summarizers.create(key, model), Path.of(".whisperer-cache")));
         String markdown = service.report(dir, ai);
         try {
             if (out != null) {

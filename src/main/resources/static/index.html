@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Legacy Whisperer</title>
+<style>
+  :root { --bg:#fafaf8; --fg:#1f2328; --muted:#656d76; --line:#c9ced4; --card:#fff;
+          --high:#cf222e; --medium:#bf8700; --low:#6e7781; --ok:#1a7f37; --accent:#0969da; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14171a; --fg:#e6e8ea; --muted:#9aa4ae; --line:#3a4149; --card:#1c2126;
+            --high:#ff7b72; --medium:#e3b341; --low:#9aa4ae; --ok:#56d364; --accent:#58a6ff; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:12px 16px; border-bottom:1px solid var(--line); display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  header h1 { font-size:16px; margin:0 12px 0 0; }
+  input { padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--fg); min-width:220px; }
+  button { padding:6px 12px; border:1px solid var(--accent); border-radius:6px; background:var(--accent); color:#fff; cursor:pointer; }
+  main { display:flex; gap:16px; padding:16px; align-items:flex-start; flex-wrap:wrap; }
+  #graph { flex:1 1 640px; overflow:auto; border:1px solid var(--line); border-radius:8px; background:var(--card); }
+  #detail { flex:0 1 340px; border:1px solid var(--line); border-radius:8px; background:var(--card); padding:12px 16px; min-width:260px; }
+  #detail h2 { margin:0 0 4px; font-size:16px; }
+  #detail ul { margin:4px 0 12px; padding-left:18px; }
+  .muted { color:var(--muted); }
+  .sev { font-weight:600; }
+  .sev.high { color:var(--high); } .sev.medium { color:var(--medium); } .sev.low { color:var(--low); }
+  svg text { fill:var(--fg); font:12px system-ui, sans-serif; }
+  svg .col { fill:var(--muted); font-size:11px; }
+  .node rect { fill:var(--card); stroke-width:2; cursor:pointer; }
+  .node.sel rect { fill:color-mix(in srgb, var(--accent) 14%, var(--card)); }
+  .edge { fill:none; stroke:var(--line); stroke-width:1.2; }
+  .edge.on { stroke:var(--accent); stroke-width:2; }
+  .dim { opacity:.25; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Legacy Whisperer</h1>
+  <input id="path" value="sample-legacy" aria-label="Folder to analyze (inside the workspace)">
+  <button id="go">Analyze</button>
+  <span id="status" class="muted" role="status"></span>
+</header>
+<main>
+  <div id="graph"><p class="muted" style="padding:16px">Enter a folder and press Analyze.</p></div>
+  <aside id="detail"><p class="muted">Click a class to see its risks and neighbours. Columns run left to right in migration order.</p></aside>
+</main>
+<script>
+const SVGNS = 'http://www.w3.org/2000/svg';
+const COL_W = 210, NODE_W = 150, NODE_H = 34, ROW_H = 54, PAD = 24, TOP = 36;
+let map = null, byName = new Map(), pos = new Map();
+
+function el(tag, attrs = {}, text) {
+  const n = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (text !== undefined) n.textContent = text;       // textContent only: class names come from analyzed code
+  return n;
+}
+function worst(c) {
+  for (const s of ['high', 'medium', 'low']) if (c.risks.some(r => r.severity === s)) return s;
+  return 'ok';
+}
+async function load() {
+  const status = document.getElementById('status');
+  status.textContent = 'Analyzing…';
+  try {
+    const res = await fetch('/api/map?path=' + encodeURIComponent(document.getElementById('path').value));
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || res.statusText);
+    map = body; byName = new Map(map.classes.map(c => [c.name, c]));
+    status.textContent = `${map.classCount} classes, ${map.totalLines} lines, ${map.migrationWaves.length} migration waves`;
+    draw();
+  } catch (e) { status.textContent = 'Error: ' + e.message; }
+}
+function draw() {
+  const rows = Math.max(...map.migrationWaves.map(w => w.length));
+  const W = PAD * 2 + map.migrationWaves.length * COL_W, H = TOP + PAD + rows * ROW_H;
+  const svg = el('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img',
+                          'aria-label': 'Dependency map, one column per migration wave' });
+  pos = new Map();
+  map.migrationWaves.forEach((wave, ci) => {
+    svg.append(el('text', { class: 'col', x: PAD + ci * COL_W, y: 20 }, ci === 0 ? 'Wave 1 (start here)' : 'Wave ' + (ci + 1)));
+    wave.forEach((name, ri) => pos.set(name, { x: PAD + ci * COL_W, y: TOP + ri * ROW_H }));
+  });
+  const edges = [];
+  for (const c of map.classes) for (const d of c.dependsOn) {
+    const a = pos.get(c.name), b = pos.get(d);
+    if (!a || !b) continue;
+    const x1 = a.x, y1 = a.y + NODE_H / 2, x2 = b.x + NODE_W, y2 = b.y + NODE_H / 2;
+    const mx = (x1 + x2) / 2;
+    const path = el('path', { class: 'edge', d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` });
+    path.dataset.from = c.name; path.dataset.to = d;
+    edges.push(path); svg.append(path);
+  }
+  const nodes = new Map();
+  for (const [name, p] of pos) {
+    const c = byName.get(name); if (!c) continue;
+    const g = el('g', { class: 'node', tabindex: 0, role: 'button' });
+    const sev = worst(c);
+    g.append(el('rect', { x: p.x, y: p.y, width: NODE_W, height: NODE_H, rx: 6, style: `stroke:var(--${sev})` }));
+    g.append(el('text', { x: p.x + 8, y: p.y + 15 }, name.length > 20 ? name.slice(0, 19) + '…' : name));
+    g.append(el('text', { x: p.x + 8, y: p.y + 28, class: 'col' },
+      c.risks.length ? `${c.risks.length} risk${c.risks.length > 1 ? 's' : ''} (${sev})` : 'no risks'));
+    const pick = () => select(name, nodes, edges);
+    g.addEventListener('click', pick);
+    g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    nodes.set(name, g); svg.append(g);
+  }
+  const box = document.getElementById('graph'); box.replaceChildren(svg);
+}
+function select(name, nodes, edges) {
+  const c = byName.get(name);
+  const near = new Set([name, ...c.dependsOn, ...(map.usedBy[name] || [])]);
+  nodes.forEach((g, n) => { g.classList.toggle('sel', n === name); g.classList.toggle('dim', !near.has(n)); });
+  edges.forEach(p => { const on = p.dataset.from === name || p.dataset.to === name; p.classList.toggle('on', on); p.classList.toggle('dim', !on); });
+  const d = document.getElementById('detail'); d.replaceChildren();
+  const add = (tag, text, cls) => { const n = document.createElement(tag); n.textContent = text; if (cls) n.className = cls; d.append(n); return n; };
+  add('h2', c.name);
+  add('p', `${c.kind} · ${c.lines} lines · ${c.file}`, 'muted');
+  if (c.tags.length) add('p', 'Tags: ' + c.tags.join(', '));
+  const list = (title, items, fmt) => {
+    add('strong', title);
+    const ul = document.createElement('ul');
+    if (!items.length) { const li = document.createElement('li'); li.textContent = 'none'; li.className = 'muted'; ul.append(li); }
+    items.forEach(i => { const li = document.createElement('li'); fmt(li, i); ul.append(li); });
+    d.append(ul);
+  };
+  list('Risks', c.risks, (li, r) => {
+    const s = document.createElement('span'); s.className = 'sev ' + r.severity; s.textContent = r.severity.toUpperCase();
+    li.append(s, ` ${r.code} (line ${r.line}): ${r.message}`);
+  });
+  list('Depends on', c.dependsOn, (li, x) => li.textContent = x);
+  list('Used by', map.usedBy[name] || [], (li, x) => li.textContent = x);
+}
+document.getElementById('go').addEventListener('click', load);
+document.getElementById('path').addEventListener('keydown', e => { if (e.key === 'Enter') load(); });
+</script>
+</body>
+</html>

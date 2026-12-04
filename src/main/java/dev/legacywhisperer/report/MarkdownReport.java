@@ -69,7 +69,7 @@ public final class MarkdownReport {
 
         sb.append("## Suggested migration order\n\n");
         sb.append("Move the classes with the fewest dependencies first, so each step only needs code that is already migrated. ")
-                .append("Classes caught in a dependency cycle are grouped together in the last wave.\n\n");
+                .append("Classes that depend on each other in a cycle are placed in the same wave and should be migrated together.\n\n");
         int n = 1;
         for (List<String> wave : map.migrationWaves()) {
             sb.append(n).append(". ").append(n == 1 ? "**Start here** " : "**Next** ")

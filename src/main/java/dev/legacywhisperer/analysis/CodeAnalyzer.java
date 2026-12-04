@@ -37,6 +37,7 @@ import com.github.javaparser.ast.type.ClassOrInterfaceType;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -86,7 +87,8 @@ public class CodeAnalyzer {
         Path root = rootDir.toAbsolutePath().normalize();
         List<Path> files;
         try (Stream<Path> walk = Files.walk(root)) {
-            files = walk.filter(Files::isRegularFile)
+            // NOFOLLOW_LINKS: a symlinked .java file must not pull in (or send to the AI) a file outside the folder.
+            files = walk.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS))
                     .filter(p -> p.toString().endsWith(".java"))
                     .filter(p -> !isIgnored(root.relativize(p)))
                     .sorted()
@@ -373,26 +375,12 @@ public class CodeAnalyzer {
 
     /**
      * Groups classes so each wave depends only on earlier waves: migrate the leaves first.
-     * Classes caught in a dependency cycle are placed together in the last wave.
+     * Classes in a dependency cycle share one wave (see {@link MigrationPlanner}); classes that merely use a cycle come after it.
      */
     static List<List<String>> migrationWaves(List<ClassInfo> classes) {
         Map<String, Set<String>> deps = new LinkedHashMap<>();
         classes.forEach(c -> deps.put(c.name(), new TreeSet<>(c.dependsOn())));
-        Set<String> done = new HashSet<>();
-        List<List<String>> waves = new ArrayList<>();
-        while (done.size() < deps.size()) {
-            List<String> wave = deps.entrySet().stream()
-                    .filter(e -> !done.contains(e.getKey()) && done.containsAll(e.getValue()))
-                    .map(Map.Entry::getKey)
-                    .sorted()
-                    .toList();
-            if (wave.isEmpty()) {
-                wave = deps.keySet().stream().filter(k -> !done.contains(k)).sorted().toList();
-            }
-            waves.add(wave);
-            done.addAll(wave);
-        }
-        return waves;
+        return MigrationPlanner.waves(deps);
     }
 
     // ---------------------------------------------------------------- small helpers

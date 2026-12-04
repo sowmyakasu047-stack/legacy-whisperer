@@ -15,4 +15,12 @@ public final class Summarizers {
         }
         return new ClaudeSummarizer(apiKey.trim(), model, API_BASE_URL, offline);
     }
+
+    /** Adds the on-disk cache around an AI summarizer. The offline one is instant, so it is left alone. */
+    public static Summarizer cached(Summarizer summarizer, java.nio.file.Path cacheDir) {
+        if (summarizer instanceof OfflineSummarizer || cacheDir == null) {
+            return summarizer;
+        }
+        return new CachingSummarizer(summarizer, cacheDir);
+    }
 }

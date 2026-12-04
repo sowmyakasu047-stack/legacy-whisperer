@@ -3,3 +3,4 @@ target/
 .idea/
 .vscode/
 report.md
+.whisperer-cache/

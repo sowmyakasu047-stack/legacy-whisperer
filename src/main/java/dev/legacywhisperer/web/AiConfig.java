@@ -11,7 +11,8 @@ public class AiConfig {
 
     @Bean
     Summarizer summarizer(@Value("${whisperer.ai.api-key:}") String apiKey,
-                          @Value("${whisperer.ai.model:claude-sonnet-5-5}") String model) {
-        return Summarizers.create(apiKey, model);
+                          @Value("${whisperer.ai.model:claude-sonnet-5-5}") String model,
+                          @Value("${whisperer.ai.cache-dir:.whisperer-cache}") String cacheDir) {
+        return Summarizers.cached(Summarizers.create(apiKey, model), java.nio.file.Path.of(cacheDir));
     }
 }

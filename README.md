@@ -31,7 +31,7 @@ java -jar target/legacy-whisperer-0.1.0.jar analyze sample-legacy --ai --out rep
 java -jar target/legacy-whisperer-0.1.0.jar
 curl "http://127.0.0.1:8080/api/map?path=sample-legacy"
 curl "http://127.0.0.1:8080/api/report?path=sample-legacy"
-curl "http://127.0.0.1:8080/api/report?path=sample-legacy&ai=true"
+curl -H "X-Whisperer-Confirm-AI: yes" "http://127.0.0.1:8080/api/report?path=sample-legacy&ai=true"
 ```
 
 ## What it finds
@@ -61,12 +61,21 @@ with no project dependencies first, entry points last.
   `whisperer.workspace` (default: the current directory). Symlinks and `..` cannot escape it.
 - Never commit an API key. It is read from `ANTHROPIC_API_KEY`.
 
+## Features beyond the first scaffold
+
+- `MigrationPlanner`: migration waves now use strongly connected components, so only the classes inside a real cycle are grouped. Classes that merely depend on a cycle get their own later wave.
+- `CachingSummarizer`: AI summaries are cached in `.whisperer-cache/` by a hash of the model, class facts and source. Unchanged classes cost nothing on re-runs; failed calls are never cached.
+- `ParallelSummaries`: up to 4 AI calls at once (virtual threads), output order unchanged.
+- `static/index.html`: open http://127.0.0.1:8080/ for a clickable dependency map, one column per migration wave.
+- The analyzer no longer follows symlinked `.java` files.
+- `ai=true` over REST needs the header `X-Whisperer-Confirm-AI: yes`, so a web page in your browser cannot make your local server spend your API key.
+
 ## Limits
 
 - Static, heuristic analysis: it does not compile or run anything, and can produce false positives.
 - Classes are matched by simple name, so two classes with the same name in different packages are merged.
 - Only `.java` files are read. JSP, Ext JS, XML config and SQL files are not analyzed yet.
-- The migration order treats a dependency cycle as one group in the last wave.
+- The migration order puts classes that depend on each other in a cycle into the same wave; classes that only use a cycle come after it.
 
 ## Ideas for next steps
 
