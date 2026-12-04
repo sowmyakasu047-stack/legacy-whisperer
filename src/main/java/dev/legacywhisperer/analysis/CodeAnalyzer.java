@@ -5,6 +5,7 @@ import com.github.javaparser.ParseResult;
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.Problem;
 import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.EnumDeclaration;
@@ -41,6 +42,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -55,9 +57,9 @@ import java.util.stream.Stream;
 /**
  * Reads a folder of legacy Java sources and builds a {@link ProjectMap}.
  *
- * <p>Everything here is static, heuristic analysis: it never runs or compiles the code, and it
- * matches classes by simple name, so two classes with the same name in different packages are
- * treated as one.
+ * <p>Everything here is static, heuristic analysis: it never runs or compiles the code. Classes that share a
+ * simple name in different packages are told apart (see {@link TypeIndex}): such a class is shown by its
+ * fully qualified name, and each reference is resolved from imports and packages.
  */
 public class CodeAnalyzer {
 
@@ -108,15 +110,21 @@ public class CodeAnalyzer {
             result.getResult().ifPresent(cu -> parsed.add(new Parsed(rel, cu)));
         }
 
-        Set<String> known = new TreeSet<>();
+        List<TypeIndex.Decl> decls = new ArrayList<>();
+        Map<TypeDeclaration<?>, TypeIndex.Decl> declOf = new IdentityHashMap<>();
         for (Parsed p : parsed) {
-            p.unit().getTypes().forEach(t -> known.add(t.getNameAsString()));
+            for (TypeDeclaration<?> type : p.unit().getTypes()) {
+                TypeIndex.Decl decl = declare(p.file(), p.unit(), type);
+                decls.add(decl);
+                declOf.put(type, decl);
+            }
         }
+        TypeIndex index = new TypeIndex(decls);
 
         List<ClassInfo> classes = new ArrayList<>();
         for (Parsed p : parsed) {
             for (TypeDeclaration<?> type : p.unit().getTypes()) {
-                classes.add(toClassInfo(p.file(), p.unit(), type, known));
+                classes.add(toClassInfo(p.file(), p.unit(), type, declOf.get(type), index));
             }
         }
         classes.sort(Comparator.comparing(ClassInfo::name));
@@ -136,8 +144,26 @@ public class CodeAnalyzer {
 
     // ---------------------------------------------------------------- per class
 
-    private ClassInfo toClassInfo(String file, CompilationUnit cu, TypeDeclaration<?> td, Set<String> known) {
+    private static TypeIndex.Decl declare(String file, CompilationUnit cu, TypeDeclaration<?> td) {
         String pkg = cu.getPackageDeclaration().map(p -> p.getNameAsString()).orElse("");
+        List<String> single = new ArrayList<>();
+        List<String> wildcard = new ArrayList<>();
+        for (ImportDeclaration i : cu.getImports()) {
+            if (i.isStatic()) {
+                continue;
+            }
+            (i.isAsterisk() ? wildcard : single).add(i.getNameAsString());
+        }
+        return new TypeIndex.Decl(file, pkg, td.getNameAsString(), List.copyOf(single), List.copyOf(wildcard));
+    }
+
+    private static void addRef(Set<String> refs, TypeIndex index, TypeIndex.Decl self, String simple, String qualifier) {
+        index.resolve(self, simple, qualifier).ifPresent(d -> refs.add(index.label(d)));
+    }
+
+    private ClassInfo toClassInfo(String file, CompilationUnit cu, TypeDeclaration<?> td,
+                                  TypeIndex.Decl self, TypeIndex index) {
+        String pkg = self.pkg();
 
         String superType = (td instanceof ClassOrInterfaceDeclaration c
                 && !c.isInterface() && !c.getExtendedTypes().isEmpty())
@@ -162,12 +188,12 @@ public class CodeAnalyzer {
                         lineOf(m), spanOf(m), complexity(m)))
                 .toList();
 
-        // Classes this one refers to, by simple name (types and static-call targets).
+        // Classes this one uses (types and static-call targets), each resolved to one specific class.
         Set<String> refs = new TreeSet<>();
-        td.findAll(ClassOrInterfaceType.class).forEach(t -> refs.add(t.getNameAsString()));
-        td.findAll(NameExpr.class).forEach(n -> refs.add(n.getNameAsString()));
-        refs.retainAll(known);
-        refs.remove(td.getNameAsString());
+        td.findAll(ClassOrInterfaceType.class).forEach(t -> addRef(refs, index, self, t.getNameAsString(),
+                t.getScope().map(ClassOrInterfaceType::getNameWithScope).orElse(null)));
+        td.findAll(NameExpr.class).forEach(n -> addRef(refs, index, self, n.getNameAsString(), null));
+        refs.remove(index.label(self));
 
         boolean servlet = (superType != null && (superType.equals("HttpServlet") || superType.equals("GenericServlet")))
                 || annotations.contains("WebServlet");
@@ -185,7 +211,7 @@ public class CodeAnalyzer {
 
         List<Risk> risks = findRisks(td, servlet, methods);
 
-        return new ClassInfo(td.getNameAsString(), pkg, kindOf(td), file, spanOf(td), superType, interfaces,
+        return new ClassInfo(index.label(self), pkg, kindOf(td), file, spanOf(td), superType, interfaces,
                 annotations, List.copyOf(tags), servlet || hasMain, methods, List.copyOf(refs), risks);
     }
 

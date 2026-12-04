@@ -97,7 +97,8 @@ function draw() {
     const g = el('g', { class: 'node', tabindex: 0, role: 'button' });
     const sev = worst(c);
     g.append(el('rect', { x: p.x, y: p.y, width: NODE_W, height: NODE_H, rx: 6, style: `stroke:var(--${sev})` }));
-    g.append(el('text', { x: p.x + 8, y: p.y + 15 }, name.length > 20 ? name.slice(0, 19) + '…' : name));
+    g.append(el('title', {}, name));                  // full name on hover (it can be a long package-qualified one)
+    g.append(el('text', { x: p.x + 8, y: p.y + 15 }, name.length > 20 ? '…' + name.slice(-19) : name));  // keep the distinguishing end
     g.append(el('text', { x: p.x + 8, y: p.y + 28, class: 'col' },
       c.risks.length ? `${c.risks.length} risk${c.risks.length > 1 ? 's' : ''} (${sev})` : 'no risks'));
     const pick = () => select(name, nodes, edges);

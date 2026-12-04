@@ -73,7 +73,8 @@ with no project dependencies first, entry points last.
 ## Limits
 
 - Static, heuristic analysis: it does not compile or run anything, and can produce false positives.
-- Classes are matched by simple name, so two classes with the same name in different packages are merged.
+- Two classes with the same name in different packages are told apart and shown by their full name. A reference to such a name that imports and packages cannot settle (for example no import and a different package) is left out instead of guessed.
+- Only top-level types are indexed; nested classes are counted as part of their outer class.
 - Only `.java` files are read. JSP, Ext JS, XML config and SQL files are not analyzed yet.
 - The migration order puts classes that depend on each other in a cycle into the same wave; classes that only use a cycle come after it.
 
